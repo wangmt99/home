@@ -1,8 +1,6 @@
 package com.example.jdbcpool;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -10,29 +8,47 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 /**
- * 从独立的 properties 文件加载 {@link PoolConfig}。
+ * 从项目目录之外的独立 properties 文件加载 {@link PoolConfig}。
  *
- * <p>默认读取 classpath 根目录下的 {@code jdbc.properties}，也支持指定 classpath 资源名
- * 或文件系统路径，便于把数据库配置与代码分离。</p>
+ * <p>配置文件的定位顺序：</p>
+ * <ol>
+ *   <li>JVM 参数 {@code -Djdbc.pool.config=/path/to/jdbc.properties}</li>
+ *   <li>环境变量 {@code JDBC_POOL_CONFIG}</li>
+ *   <li>默认值 {@code config/jdbc.properties}（相对于进程工作目录）</li>
+ * </ol>
  *
  * <p>示例：</p>
  * <pre>{@code
- * PoolConfig config = PoolConfigLoader.load();                       // classpath:jdbc.properties
- * PoolConfig config = PoolConfigLoader.load(Path.of("/etc/app/db.properties"));
+ * PoolConfig config = PoolConfigLoader.load();                       // 按上述规则定位
+ * PoolConfig config = PoolConfigLoader.load(Path.of("/etc/app/jdbc.properties"));
  * }</pre>
  */
 public final class PoolConfigLoader {
 
-    public static final String DEFAULT_RESOURCE = "jdbc.properties";
+    /** 指定配置文件路径的 JVM 系统属性名。 */
+    public static final String CONFIG_PATH_PROPERTY = "jdbc.pool.config";
+
+    /** 指定配置文件路径的环境变量名。 */
+    public static final String CONFIG_PATH_ENV = "JDBC_POOL_CONFIG";
+
+    /** 默认配置文件路径，相对于进程工作目录。 */
+    public static final String DEFAULT_CONFIG_PATH = "config/jdbc.properties";
 
     private PoolConfigLoader() {
     }
 
     /**
-     * 从 classpath 读取默认配置文件 {@value #DEFAULT_RESOURCE}。
+     * 按 {@link #CONFIG_PATH_PROPERTY}、{@link #CONFIG_PATH_ENV}、
+     * {@link #DEFAULT_CONFIG_PATH} 的顺序定位并加载配置文件。
      */
-    public static PoolConfig load() {
-        return loadFromClasspath(DEFAULT_RESOURCE);
+    public static PoolConfig load() throws IOException {
+        Path file = resolveConfigPath();
+        if (!Files.isReadable(file)) {
+            throw new IOException("找不到数据库配置文件: " + file.toAbsolutePath()
+                    + "，可通过 -D" + CONFIG_PATH_PROPERTY + "=<path> 或环境变量 "
+                    + CONFIG_PATH_ENV + " 指定");
+        }
+        return load(file);
     }
 
     /**
@@ -47,25 +63,17 @@ public final class PoolConfigLoader {
     }
 
     /**
-     * 从 classpath 读取指定资源。
+     * 解析配置文件路径。
      */
-    public static PoolConfig loadFromClasspath(String resource) {
-        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-        if (classLoader == null) {
-            classLoader = PoolConfigLoader.class.getClassLoader();
+    public static Path resolveConfigPath() {
+        String path = System.getProperty(CONFIG_PATH_PROPERTY);
+        if (path == null || path.isBlank()) {
+            path = System.getenv(CONFIG_PATH_ENV);
         }
-        try (InputStream input = classLoader.getResourceAsStream(resource)) {
-            if (input == null) {
-                throw new IllegalStateException("找不到配置文件: " + resource);
-            }
-            Properties properties = new Properties();
-            try (Reader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-                properties.load(reader);
-            }
-            return fromProperties(properties);
-        } catch (IOException e) {
-            throw new IllegalStateException("读取配置文件失败: " + resource, e);
+        if (path == null || path.isBlank()) {
+            path = DEFAULT_CONFIG_PATH;
         }
+        return Path.of(path.trim());
     }
 
     /**

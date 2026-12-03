@@ -102,8 +102,24 @@ class PoolConfigLoaderTest {
     }
 
     @Test
-    void rejectsMissingClasspathResource() {
-        assertThrows(IllegalStateException.class,
-                () -> PoolConfigLoader.loadFromClasspath("not-exists.properties"));
+    void loadsFileSpecifiedBySystemProperty() throws Exception {
+        Path file = tempDir.resolve("external.properties");
+        Files.writeString(file, String.join("\n",
+                "jdbc.url=jdbc:fake:test",
+                "pool.maxSize=6"));
+
+        String original = System.getProperty(PoolConfigLoader.CONFIG_PATH_PROPERTY);
+        System.setProperty(PoolConfigLoader.CONFIG_PATH_PROPERTY, file.toString());
+        try {
+            PoolConfig config = PoolConfigLoader.load();
+            assertEquals("jdbc:fake:test", config.getJdbcUrl());
+            assertEquals(6, config.getMaxSize());
+        } finally {
+            if (original == null) {
+                System.clearProperty(PoolConfigLoader.CONFIG_PATH_PROPERTY);
+            } else {
+                System.setProperty(PoolConfigLoader.CONFIG_PATH_PROPERTY, original);
+            }
+        }
     }
 }
