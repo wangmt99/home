@@ -47,6 +47,13 @@ final class FakeDriver implements Driver {
         if (!acceptsURL(url)) {
             return null;
         }
+        return newConnection();
+    }
+
+    /**
+     * 创建一个模拟物理连接（供 JNDI DataSource 测试使用）。
+     */
+    static Connection newConnection() {
         FakeConnectionState state = new FakeConnectionState(CREATED.incrementAndGet());
         STATES.add(state);
         return state.newProxy();

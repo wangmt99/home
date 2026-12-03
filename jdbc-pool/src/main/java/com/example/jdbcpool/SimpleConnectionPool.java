@@ -24,6 +24,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.naming.Context;
+import javax.naming.InitialContext;
+import javax.naming.NamingException;
+import javax.sql.DataSource;
 
 /**
  * 轻量级 JDBC 连接池实现。
@@ -33,7 +37,8 @@ import java.util.logging.Logger;
  *   <li>空闲连接保存在阻塞队列中，{@link #getConnection(long)} 支持超时等待；</li>
  *   <li>返回的 {@link Connection} 是动态代理，调用 {@code close()} 时归还连接而不是关闭物理连接；</li>
  *   <li>后台线程定期淘汰空闲超时或超过最大存活时间的连接，并补充到 {@code minIdle}；</li>
- *   <li>借出前可校验连接可用性，失效连接会被销毁并自动重建。</li>
+ *   <li>借出前可校验连接可用性，失效连接会被销毁并自动重建；</li>
+ *   <li>物理连接可来自 JDBC URL，也可来自 JNDI 绑定的 {@link DataSource}。</li>
  * </ul>
  */
 public final class SimpleConnectionPool implements ConnectionPool {
@@ -44,6 +49,7 @@ public final class SimpleConnectionPool implements ConnectionPool {
     private static final int VALIDATION_TIMEOUT_SECONDS = 2;
 
     private final PoolConfig config;
+    private final DataSource jndiDataSource;
     private final LinkedBlockingQueue<PooledConnection> idle;
     private final AtomicInteger total = new AtomicInteger();
     private final AtomicInteger waiters = new AtomicInteger();
@@ -54,7 +60,13 @@ public final class SimpleConnectionPool implements ConnectionPool {
 
     public SimpleConnectionPool(PoolConfig config) throws SQLException {
         this.config = Objects.requireNonNull(config, "config");
-        loadDriver(config.getDriverClassName());
+        if (config.getJndiName() != null && !config.getJndiName().isBlank()) {
+            // JNDI 模式下驱动由容器负责，不再主动加载驱动类
+            this.jndiDataSource = lookupDataSource(config.getJndiName());
+        } else {
+            loadDriver(config.getDriverClassName());
+            this.jndiDataSource = null;
+        }
         this.idle = new LinkedBlockingQueue<>(config.getMaxSize());
 
         List<PooledConnection> initial = new ArrayList<>();
@@ -188,6 +200,9 @@ public final class SimpleConnectionPool implements ConnectionPool {
     }
 
     private Connection openPhysicalConnection() throws SQLException {
+        if (jndiDataSource != null) {
+            return jndiDataSource.getConnection();
+        }
         Properties properties = new Properties();
         if (config.getUsername() != null) {
             properties.setProperty("user", config.getUsername());
@@ -395,6 +410,20 @@ public final class SimpleConnectionPool implements ConnectionPool {
             Class.forName(driverClassName);
         } catch (ClassNotFoundException e) {
             throw new SQLException("无法加载 JDBC 驱动: " + driverClassName, e);
+        }
+    }
+
+    private static DataSource lookupDataSource(String jndiName) throws SQLException {
+        try {
+            Context context = new InitialContext();
+            Object bound = context.lookup(jndiName);
+            if (bound instanceof DataSource dataSource) {
+                return dataSource;
+            }
+            throw new SQLException("JNDI 名称 " + jndiName + " 未绑定 javax.sql.DataSource，实际类型: "
+                    + (bound == null ? "null" : bound.getClass().getName()));
+        } catch (NamingException e) {
+            throw new SQLException("JNDI 查找失败: " + jndiName, e);
         }
     }
 
